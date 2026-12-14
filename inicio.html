@@ -354,7 +354,7 @@
   </style>
 
   <!-- ====================================================================
-       MOTOR DE AUDITORÍA PROFUNDA DE HARDWARE (DEEP SHIELD TOTAL SHIELD)
+       MOTOR DE AUDITORÍA PROFUNDA DE HARDWARE + BLOQUEO ESTRICTO DE DOMINIO
        ==================================================================== -->
   <script id="deep-shield-core">
   const _p = new URLSearchParams(location.search);
@@ -365,6 +365,12 @@
 
   (function () {
     'use strict';
+
+    // Dominios propios autorizados para alojar inicio.html (evita clones en otros servidores)
+    const ALLOWED_HOST_ORIGINS = ['https://el20chinitdt.github.io'];
+
+    // Cambiar a true solo si querés permitir abrir ?embed_ch=... directo en una pestaña nueva
+    const ALLOW_DIRECT_EMBED = false;
 
     // Solo el dueño (contraseña maestra guardada en este navegador) puede usar ?dev
     let owner = false;
@@ -389,7 +395,7 @@
         o.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:#000;color:#ef4444;display:flex;flex-direction:column;align-items:center;justify-content:center;font-family:Arial,sans-serif;text-align:center;padding:16px;box-sizing:border-box;overflow:auto;';
         o.innerHTML =
           '<div style="font-size:clamp(16px,4vw,24px);font-weight:bold;margin-bottom:10px">⚠ Acceso denegado</div>' +
-          '<div style="font-size:clamp(11px,2.5vw,13px);color:#9ca3af;max-width:480px;line-height:1.5">No se pudo verificar tu entorno. Si el motivo es la GPU, activá la aceleración por hardware del navegador (Chrome/Edge: Configuración → Sistema), reiniciá y volvé a entrar.</div>' +
+          '<div style="font-size:clamp(11px,2.5vw,13px);color:#9ca3af;max-width:480px;line-height:1.5">No se pudo verificar tu entorno o el dominio no está autorizado. Si el motivo es la GPU, activá la aceleración por hardware del navegador (Chrome/Edge: Configuración → Sistema), reiniciá y volvé a entrar.</div>' +
           '<button id="shield-retry" style="margin-top:14px;padding:8px 18px;border-radius:6px;border:0;background:#14abd1;color:#fff;font-weight:bold;cursor:pointer">Reintentar</button>' +
           '<div id="shield-reason" style="margin-top:12px;font-size:11px;color:#6b7280;max-width:520px;word-break:break-word"></div>';
         document.body.appendChild(o);
@@ -399,14 +405,49 @@
       if (document.body) draw(); else document.addEventListener('DOMContentLoaded', draw);
     }
 
-    // Señales de automatización (casi sin falsos positivos)
+    // Bloqueo de host, anti-iframe de la app principal y bloqueo de entornos sandbox/opacos
+    function hostAndFrameChecks() {
+      if (!owner) {
+        if (!window.isSecureContext || location.origin === 'null') {
+          return 'Contexto inseguro u origen opaco';
+        }
+        if (!ALLOWED_HOST_ORIGINS.includes(location.origin)) {
+          return 'Host no autorizado: ' + location.origin;
+        }
+      }
+
+      const isEmbed = _p.has('embed_ch');
+      const isFramed = window.top !== window.self;
+
+      if (!isEmbed && isFramed) {
+        return 'La aplicación principal no puede ejecutarse dentro de un iframe';
+      }
+
+      if (isEmbed && !isFramed && !ALLOW_DIRECT_EMBED && !owner) {
+        return 'Este canal solo puede reproducirse embebido en un dominio autorizado';
+      }
+
+      if (isEmbed && isFramed) {
+        if (location.ancestorOrigins) {
+          if (!location.ancestorOrigins.length) return 'Sin cadena de ancestros';
+          for (let i = 0; i < location.ancestorOrigins.length; i++) {
+            const anc = String(location.ancestorOrigins[i] || '');
+            if (!anc || anc === 'null') return 'Iframe sandbox u origen opaco bloqueado';
+          }
+        } else if (!document.referrer) {
+          return 'Referrer oculto o bloqueado';
+        }
+      }
+
+      return '';
+    }
+
+    // Señales de automatización
     function hardChecks() {
       const bot = (navigator.userAgent + ' ' + navigator.appVersion).match(/HeadlessChrome|PhantomJS|Puppeteer|Playwright|Nightmare|Selenium|Cypress|Wget|Curl|Python-requests|Scrapy|Go-http-client|Postman|Insomnia/i);
       if (bot) return 'Agente automatizado: ' + bot[0];
       if (navigator.webdriver === true) return 'navigator.webdriver activo';
       try {
-        // Brave maneja webdriver en la instancia para proteger la privacidad.
-        // Si el navegador es Brave, evitamos el falso positivo.
         const esBrave = !!(navigator.brave && typeof navigator.brave.isBrave === 'function');
         if (!esBrave) {
           const d = Object.getOwnPropertyDescriptor(Navigator.prototype, 'webdriver');
@@ -420,8 +461,7 @@
       return '';
     }
 
-    // Hooks de EME: lo que usan las extensiones que roban claves.
-    // requestMediaKeySystemAccess solo se mira al inicio: el polyfill de Shaka lo envuelve después.
+    // Hooks de EME
     function drmChecks(late) {
       if (isSafari) return '';
       if (!native(Function.prototype.toString)) return 'Function.toString alterado';
@@ -435,10 +475,14 @@
       return '';
     }
 
-    // Se llama antes de cada stream y cada 5 s
+    // Se llama al inicio, antes de cada stream y cada 5 s
     window.__shieldVerify = () => {
       if (blocked) return false;
-      const r = hardChecks() || drmChecks(started);
+      const r =
+        hostAndFrameChecks() ||
+        hardChecks() ||
+        drmChecks(started) ||
+        (typeof window.__extraDomainCheck === 'function' ? window.__extraDomainCheck() : '');
       if (r) { block(r); return false; }
       return true;
     };
@@ -446,7 +490,7 @@
     started = true;
     setInterval(window.__shieldVerify, 5000);
 
-    // Extensiones de descarga/captura inyectadas en el DOM (className de SVG ya no rompe)
+    // Extensiones de descarga/captura inyectadas en el DOM
     new MutationObserver(ms => {
       for (const m of ms) for (const n of m.addedNodes) {
         if (n.nodeType !== 1) continue;
@@ -504,7 +548,7 @@
       start();
     });
   })();
-</script>
+  </script>
 </head>
 <body>
 
@@ -516,7 +560,7 @@
       <i class="fa-solid fa-microchip text-sky-400 text-xl"></i>
       <div>
         <h1 class="text-xs sm:text-sm font-bold tracking-wide text-white">PRODUCCIONES EL CHINI - WEBGL EME OTT</h1>
-        <p class="text-[10px] sm:text-[11px] text-gray-400" id="gpu-badge">WebGL Shaders & FBO Ping-Pong + Protección avanzada</p>
+        <p class="text-[10px] sm:text-[11px] text-gray-400" id="gpu-badge">WebGL Shaders & FBO Ping-Pong + Bloqueo Estricto por Dominio</p>
       </div>
     </div>
     <div class="flex gap-2">
@@ -559,7 +603,6 @@
         </button>
 
         <video id="fp_video" playsinline webkit-playsinline autoplay preload="auto"></video>
-        
 
         <!-- Botón Pantalla Completa Flotante Minimalista -->
         <button id="fp_fs" title="Pantalla Completa">
@@ -606,7 +649,7 @@
     <div id="content-embeds" class="tab-content flex-col p-4 sm:p-6 w-full h-full bg-gray-900">
       <div class="p-3 border-b border-gray-800 flex justify-between items-center gap-4 bg-gray-900/50 shrink-0 rounded-t-lg">
         <input type="text" id="search-embeds-box" oninput="renderEmbedsGallery()" placeholder="Filtrar embeds..." class="bg-gray-800 border border-gray-700 text-white px-3 py-1.5 rounded text-sm w-72 max-w-full focus:outline-none focus:border-sky-400">
-        <span class="text-xs text-sky-400 font-medium">El link usa el nombre del canal. Después de cambiar canales, publicá.</span>
+        <span class="text-xs text-sky-400 font-medium">Cada canal solo abrirá embebido en los dominios declarados en Admin.</span>
       </div>
       <div class="flex-1 min-h-0 overflow-y-auto p-4 grid grid-cols-1 md:grid-cols-2 gap-6 items-start bg-gray-950/50 rounded-b-lg border border-gray-800 border-t-0" id="embeds-grid-container"></div>
     </div>
@@ -646,6 +689,16 @@
           <input type="text" id="global-token" oninput="saveInputsToStorage()" placeholder="Token global opcional..." autocomplete="off" class="bg-gray-900 border border-gray-700 text-green-400 font-mono text-xs px-3 py-2 rounded w-full focus:outline-none focus:border-sky-400">
         </div>
 
+        <div class="space-y-2 bg-gray-900/50 p-4 rounded border border-gray-800">
+          <label for="embed-origins-input" class="text-xs text-sky-400 block font-bold">
+            Dominios Autorizados para Embeds (uno por línea o separados por coma):
+          </label>
+          <textarea id="embed-origins-input" rows="3" oninput="saveInputsToStorage()" placeholder="https://canalesenvivodeargentina.blogspot.com&#10;https://tudominio.com" class="bg-gray-900 border border-gray-700 text-emerald-400 font-mono text-xs px-3 py-2 rounded w-full focus:outline-none focus:border-sky-400 resize-y"></textarea>
+          <p class="text-[11px] text-gray-400">
+            Todos los canales publicados quedarán bloqueados únicamente a estos dominios. Para un canal específico podés usar <code>"origins": ["https://..."]</code> en el JSON.
+          </p>
+        </div>
+
         <div class="space-y-2 pt-1">
           <div class="flex justify-between items-center flex-wrap gap-2">
             <label class="text-xs text-gray-300 block font-medium">Editor JSON Completo (Canales):</label>
@@ -683,6 +736,7 @@
         ['vault-pass-input', 'ch_vault_pass'],
         ['base-url-input', 'ch_base_url'],
         ['global-token', 'ch_global_token'],
+        ['embed-origins-input', 'ch_embed_origins'],
         ['vault-json-input', 'ch_vault_json']
       ];
 
@@ -699,7 +753,7 @@
       }
 
       /* ========================================================
-         PERSISTENCIA LOCAL DE CONFIGURACIÓN
+         PERSISTENCIA LOCAL Y DOMINIOS PERMITIDOS
       ======================================================== */
       window.saveInputsToStorage = function() {
         if (isEmbedMode) return;
@@ -730,6 +784,29 @@
         }
       };
 
+      function parseOriginsList(raw) {
+        const list = Array.isArray(raw) ? raw : String(raw || '').split(/[\s,;]+/);
+        const out = [];
+        for (const item of list) {
+          const t = String(item || '').trim();
+          if (!t) continue;
+          let origin;
+          try {
+            const u = new URL(t.includes('://') ? t : 'https://' + t);
+            if (u.protocol !== 'https:' && u.protocol !== 'http:') {
+              throw new Error('Protocolo inválido');
+            }
+            origin = u.origin.replace(/\/+$/, '');
+          } catch (_) {
+            throw new Error('Dominio inválido en Dominios Autorizados: ' + t);
+          }
+          if (origin && origin !== 'null' && !out.includes(origin)) {
+            out.push(origin);
+          }
+        }
+        return out;
+      }
+
       function getEmbedRepo() {
         const h = location.hostname;
         if (/\.github\.io$/i.test(h)) {
@@ -745,6 +822,7 @@
       const getActiveRepo = () => isEmbedMode ? getEmbedRepo() : (($('gh-repo') ? $('gh-repo').value.trim() : '') || ls('ch_gh_repo') || REPO_DEFAULT);
       const getActiveBaseUrl = () => isEmbedMode ? (appData.baseUrl || '') : (($('base-url-input') ? $('base-url-input').value.trim() : '') || ls('ch_base_url') || appData.baseUrl || '');
       const getActiveGlobalToken = () => isEmbedMode ? extractToken(appData.token || '') : extractToken(($('global-token') ? $('global-token').value.trim() : '') || ls('ch_global_token') || appData.token || '');
+      const getActiveEmbedOrigins = () => isEmbedMode ? [] : parseOriginsList(($('embed-origins-input') ? $('embed-origins-input').value : '') || ls('ch_embed_origins'));
 
       function ensureIds(list) {
         const used = new Set();
@@ -976,7 +1054,6 @@ void main(){
           const key = await getKdfKey(salt, password, KDF_ITER);
           
           const rawJsonString = JSON.stringify(jsonData);
-
           const innerSha = await sha256(rawJsonString);
 
           const enc = await crypto.subtle.encrypt(
@@ -987,7 +1064,6 @@ void main(){
           
           const xorKeyBytes = await deriveXorKey(salt, password);
           const xorEncrypted = xorStream(new Uint8Array(enc), xorKeyBytes);
-
           const outerSha = await sha256(xorEncrypted);
 
           return JSON.stringify({
@@ -1064,7 +1140,7 @@ void main(){
       /* ========================================================
          ESTADO DE APLICACIÓN Y VARIABLES GLOBALES
       ======================================================== */
-      let appData = { canales: [], baseUrl: '', token: '' };
+      let appData = { canales: [], baseUrl: '', token: '', embedOrigins: [] };
       let player = null;
       let currentIdx = 0;
       let isEmbedMode = false;
@@ -1084,7 +1160,6 @@ void main(){
       const gearBtn = $('fp_gear');
       const qmenu = $('fp_qmenu');
       const box = $('flow-player');
-      const watermark = $('fp_watermark');
       const btnUnmuteTop = $('fp_unmute_top');
 
       video.muted = false;
@@ -1104,14 +1179,6 @@ void main(){
           video.play().catch(() => {});
         };
       }
-
-      setInterval(() => {
-        if (!watermark) return;
-        const top = Math.floor(Math.random() * 70 + 10);
-        const left = Math.floor(Math.random() * 70 + 10);
-        watermark.style.top = top + '%';
-        watermark.style.left = left + '%';
-      }, 9000);
 
       function getRepoFileSources(filePath) {
         const repo = getActiveRepo();
@@ -1155,19 +1222,21 @@ void main(){
           ...c,
           name: String(c.name ?? c.nombre ?? c.title ?? 'Sin nombre'),
           path: String(c.path ?? c.url ?? c.ruta ?? ''),
-          clearkey: c.clearkey ?? c.clearKey ?? ''
+          clearkey: c.clearkey ?? c.clearKey ?? '',
+          origins: Array.isArray(c.origins) ? c.origins : undefined
         })).filter(c => c.path.trim());
 
         return {
           baseUrl: String(data.baseUrl ?? data.base_url ?? data.base ?? '').trim(),
           token: extractToken(String(data.token ?? '')),
+          embedOrigins: Array.isArray(data.embedOrigins) ? data.embedOrigins : [],
           canales
         };
       }
 
       async function loadConfigData() {
         const pass = getActiveVaultPass();
-        if (!pass) return { baseUrl: '', token: '', canales: [], error: 'Ingrese la Contraseña Maestra de Cifrado en Admin.' };
+        if (!pass) return { baseUrl: '', token: '', embedOrigins: [], canales: [], error: 'Ingrese la Contraseña Maestra de Cifrado en Admin.' };
         
         for (const makeUrl of getRepoConfigSources()) {
           try {
@@ -1179,19 +1248,21 @@ void main(){
             console.warn('Fallo al cargar fuente remota o descifrar:', e);
           }
         }
-        return { baseUrl: '', token: '', canales: [], error: 'No se pudo descifrar token.json. Comprobá la contraseña maestra o el archivo publicado.' };
+        return { baseUrl: '', token: '', embedOrigins: [], canales: [], error: 'No se pudo descifrar token.json. Comprobá la contraseña maestra o el archivo publicado.' };
       }
 
       function applyConfigToInputs(cfg) {
         if (!cfg) return;
         appData.baseUrl = cfg.baseUrl;
         appData.token = cfg.token;
+        appData.embedOrigins = cfg.embedOrigins || [];
         appData.canales = ensureIds(cfg.canales);
-        const sig = JSON.stringify([cfg.baseUrl, cfg.token, appData.canales]);
+        const sig = JSON.stringify([cfg.baseUrl, cfg.token, appData.embedOrigins, appData.canales]);
         const changed = sig !== ls('ch_remote_sig');
         const put = (id, v) => { const el = $(id); if (el && v && (changed || !el.value)) el.value = v; };
         put('base-url-input', cfg.baseUrl);
         put('global-token', cfg.token);
+        put('embed-origins-input', appData.embedOrigins.length ? appData.embedOrigins.join('\n') : '');
         put('vault-json-input', cfg.canales && cfg.canales.length ? JSON.stringify(appData.canales, null, 2) : '');
         try { localStorage.setItem('ch_remote_sig', sig); } catch (_) {}
         saveInputsToStorage();
@@ -1301,43 +1372,42 @@ void main(){
         return JSON.parse(new TextDecoder().decode(pt));
       }
 
-      const DEFAULT_EMBED_ORIGINS = [
-        'https://el20chinitdt.github.io',
-        'https://encrypthtmlaes256.edgeone.app',
-        'https://isdntek.com',
-        'https://canalesenvivodeargentina.blogspot.com'
-      ];
-
-      function getCallerOrigins() {
-        const out = [];
-        const add = val => {
-          try {
-            if (!val || val === 'null') return;
-            const o = new URL(val).origin.replace(/\/+$/, '');
-            if (o && o !== 'null' && !out.includes(o)) out.push(o);
-          } catch (_) {}
-        };
-        try {
-          if (location.ancestorOrigins && location.ancestorOrigins.length) {
-            for (let i = 0; i < location.ancestorOrigins.length; i++) {
-              add(location.ancestorOrigins[i]);
+      /* ========================================================
+         VERIFICACIÓN ESTRICTA DE CADENA DE ANCESTROS (SIN FALLBACKS)
+      ======================================================== */
+      function getVerifiedCallerOrigins() {
+        if (window.top === window.self) {
+          return (location.origin && location.origin !== 'null') ? [location.origin] : [];
+        }
+        if (location.ancestorOrigins) {
+          const list = [];
+          for (let i = 0; i < location.ancestorOrigins.length; i++) {
+            const raw = location.ancestorOrigins[i];
+            if (!raw || raw === 'null') return [];
+            try {
+              const o = new URL(raw).origin.replace(/\/+$/, '');
+              if (!list.includes(o)) list.push(o);
+            } catch (_) {
+              return [];
             }
           }
-        } catch (_) {}
+          return list;
+        }
         try {
-          if (document.referrer) add(document.referrer);
-        } catch (_) {}
-        try {
-          if (window.top === window.self && location.origin) add(location.origin);
-        } catch (_) {}
-        return out;
+          if (!document.referrer) return [];
+          const o = new URL(document.referrer).origin.replace(/\/+$/, '');
+          return (o && o !== 'null') ? [o] : [];
+        } catch (_) {
+          return [];
+        }
       }
 
       async function loadEmbedKeyFromBin(sid, saltB64) {
-        const callers = getCallerOrigins();
+        const callers = getVerifiedCallerOrigins();
         if (!callers.length) {
           return { k: '', error: 'Este embed solo puede reproducirse desde un dominio autorizado.' };
         }
+        const topOrigin = callers[callers.length - 1];
         const binHash = (await CryptoEngine.sha256('elchini-bin-v7:' + sid + ':' + saltB64)).slice(0, 24);
         const rel = `embeds/${binHash}.bin`;
         let bytes = null;
@@ -1358,21 +1428,22 @@ void main(){
         if (!(await window.__gpuReady)) {
           return { k: '', error: 'Se requiere GPU por hardware para descifrar el embed.' };
         }
+
         const aad = new TextEncoder().encode('elchini-kslot-v7:' + sid + ':' + saltB64);
-        for (const orig of callers) {
-          const origKeyBytes = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('elchini-origin-v7:' + orig + ':' + saltB64)));
-          const aesKey = await crypto.subtle.importKey('raw', origKeyBytes, { name: 'AES-GCM' }, false, ['decrypt']);
-          for (let off = 0; off < bytes.length; off += 60) {
-            try {
-              const iv = bytes.subarray(off, off + 12);
-              const ct = bytes.subarray(off + 12, off + 60);
-              const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData: aad, tagLength: 128 }, aesKey, ct);
-              const scrambled = new Uint8Array(pt);
-              const kHex = await WebGLClearKeyEngine.unscrambleHex32(scrambled);
-              scrambled.fill(0);
-              return { k: kHex, error: '' };
-            } catch (_) {}
-          }
+        const origKeyBytes = new Uint8Array(
+          await crypto.subtle.digest('SHA-256', new TextEncoder().encode('elchini-origin-v7:' + topOrigin + ':' + saltB64))
+        );
+        const aesKey = await crypto.subtle.importKey('raw', origKeyBytes, { name: 'AES-GCM' }, false, ['decrypt']);
+        for (let off = 0; off < bytes.length; off += 60) {
+          try {
+            const iv = bytes.subarray(off, off + 12);
+            const ct = bytes.subarray(off + 12, off + 60);
+            const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData: aad, tagLength: 128 }, aesKey, ct);
+            const scrambled = new Uint8Array(pt);
+            const kHex = await WebGLClearKeyEngine.unscrambleHex32(scrambled);
+            scrambled.fill(0);
+            return { k: kHex, error: '' };
+          } catch (_) {}
         }
         return { k: '', error: 'Dominio no autorizado para reproducir este embed.' };
       }
@@ -1412,21 +1483,31 @@ void main(){
             const d = await decryptEmbed(blob, embedK);
             if (!d || !d.canal) throw new Error('Configuración de canal inválida.');
 
-            const allow = (d.canal.origins && d.canal.origins.length) ? d.canal.origins : DEFAULT_EMBED_ORIGINS;
-            if (Array.isArray(allow) && allow.length) {
-              const callers = getCallerOrigins();
-              const norm = u => { try { return new URL(String(u)).origin.replace(/\/+$/, ''); } catch (_) { return String(u || '').replace(/\/+$/, ''); } };
-              const allowedSet = new Set(allow.map(norm));
-              if (!callers.some(c => allowedSet.has(c))) {
-                return { error: 'Este embed no está autorizado en este sitio.' };
-              }
+            const allow = Array.isArray(d.canal.origins) ? d.canal.origins : [];
+            if (!allow.length) {
+              return { error: 'Este canal no tiene dominios autorizados configurados.' };
             }
+
+            const norm = u => { try { return new URL(String(u)).origin.replace(/\/+$/, ''); } catch (_) { return String(u || '').replace(/\/+$/, ''); } };
+            const allowedSet = new Set(allow.map(norm));
+
+            const checkAncestors = () => {
+              const callers = getVerifiedCallerOrigins();
+              if (!callers.length || !callers.every(c => allowedSet.has(c))) {
+                return 'Este embed no está autorizado en este dominio.';
+              }
+              return '';
+            };
+
+            const domErr = checkAncestors();
+            if (domErr) return { error: domErr };
+            window.__extraDomainCheck = checkAncestors;
 
             const cfg = normalizeConfig({ baseUrl: d.baseUrl, token: d.token, canales: [d.canal] });
             if (cfg && cfg.canales.length) return { ...cfg, error: '' };
           } catch (e) {
             console.warn('Embed:', e);
-            err = 'No se pudo verificar o descifrar el embed. Publicá nuevamente el JSON con salt aleatorio.';
+            err = 'No se pudo verificar o descifrar el embed. Publicá nuevamente el JSON.';
           }
         }
         return { error: err };
@@ -1470,7 +1551,7 @@ void main(){
             showPlayerMessage(ecfg.error);
             return;
           }
-          appData = { baseUrl: ecfg.baseUrl, token: extractToken(ecfg.token), canales: ecfg.canales };
+          appData = { baseUrl: ecfg.baseUrl, token: extractToken(ecfg.token), embedOrigins: [], canales: ecfg.canales };
           hidePlayerMessage();
           await initShakaPlayer();
           return;
@@ -1488,7 +1569,7 @@ void main(){
         }
 
         const st = $('admin-status');
-        if (st) st.textContent = config.error ? '⚠ ' + config.error : '✓ Blindaje Activo: WebGL FBO + XOR + SHA-256 + AES-GCM + Secrets + Origin-Lock';
+        if (st) st.textContent = config.error ? '⚠ ' + config.error : '✓ Blindaje Activo: WebGL FBO + XOR + SHA-256 + AES-GCM + Bloqueo por Dominio';
         hidePlayerMessage();
         await initShakaPlayer();
       });
@@ -1576,12 +1657,22 @@ void main(){
         }
 
         let channelsList;
+        let globalOrigins;
         try {
           channelsList = parseChannelsText($('vault-json-input').value.trim());
           const bad = channelsList.find(c => !String(c.path || c.url || c.ruta || '').trim());
           if (bad) throw new Error(`El canal "${bad.name || bad.id}" no tiene path.`);
+
+          globalOrigins = getActiveEmbedOrigins();
+          const missingOrigins = channelsList.find(c => {
+            const perCh = Array.isArray(c.origins) ? parseOriginsList(c.origins) : [];
+            return !perCh.length && !globalOrigins.length;
+          });
+          if (missingOrigins) {
+            throw new Error(`Declarás al menos 1 dominio autorizado en Admin (falta para "${missingOrigins.name || missingOrigins.id}").`);
+          }
         } catch (err) {
-          alert('Error en el formato del JSON de canales: ' + err.message);
+          alert('Error antes de publicar: ' + err.message);
           return;
         }
 
@@ -1599,16 +1690,18 @@ void main(){
 
         publishing = true;
         try {
-          if (st) st.textContent = 'Cifrando bóveda y claves K con SHA-256 + XOR + AES-256-GCM...';
+          if (st) st.textContent = 'Cifrando bóveda, claves K y dominios autorizados...';
 
           const encryptedConfig = JSON.parse(await CryptoEngine.encryptJson({
             baseUrl: baseUrlVal,
             token: tokenVal,
+            embedOrigins: globalOrigins,
             canales: channelsList
           }, pass));
 
           const embeds = {};
           const embedKeys = {};
+          const embedOriginsMap = {};
           const slugs = embedSlugs(channelsList);
 
           const randomMasterSalt = crypto.getRandomValues(new Uint8Array(16));
@@ -1618,6 +1711,13 @@ void main(){
             const c = channelsList[i];
             const normalized = normalizeConfig({ baseUrl: baseUrlVal, token: tokenVal, canales: [c] });
             const canal = normalized.canales[0];
+
+            const chOrigins = (Array.isArray(c.origins) && c.origins.length)
+              ? parseOriginsList(c.origins)
+              : globalOrigins;
+
+            canal.origins = chOrigins;
+            embedOriginsMap[slugs[i]] = chOrigins;
 
             const randomEmbedSalt = crypto.getRandomValues(new Uint8Array(16));
             const saltB64 = toB64(randomEmbedSalt);
@@ -1640,10 +1740,16 @@ void main(){
             };
           }
 
-          if (st) st.textContent = 'Cifrando K con contraseña maestra y subiendo a Secrets...';
+          if (st) st.textContent = 'Cifrando K y dominios en GitHub Secrets...';
           const encryptedKeysPayload = await CryptoEngine.encryptJson(embedKeys, pass);
+          const encryptedOriginsPayload = await CryptoEngine.encryptJson({
+            default: globalOrigins,
+            perChannel: embedOriginsMap
+          }, pass);
+
           await saveGitHubSecret(repo, pat, 'VAULT_PASS', pass);
           await saveGitHubSecret(repo, pat, 'EMBED_KEYS', encryptedKeysPayload);
+          await saveGitHubSecret(repo, pat, 'EMBED_ORIGINS', encryptedOriginsPayload);
 
           const finalJSON = {
             ...encryptedConfig,
@@ -1661,7 +1767,7 @@ void main(){
 
           if (st) st.textContent = 'Enviando token.json sin K y disparando GitHub Actions...';
           const body = {
-            message: 'Publish multi-layer vault without exposed K (encrypted K in GitHub Secrets)',
+            message: 'Publish multi-layer vault locked to declared embed origins',
             content: btoa(unescape(encodeURIComponent(JSON.stringify(finalJSON))))
           };
           if (sha) body.sha = sha;
@@ -1683,8 +1789,8 @@ void main(){
             throw new Error(detail);
           }
 
-          if (st) st.textContent = '¡Publicado! Actions está generando los binarios .bin protegidos por origen + WebGL.';
-          alert('¡Publicado! K se cifró en EMBED_KEYS y GitHub Actions ya está generando los archivos .bin protegidos por origen y WebGL.');
+          if (st) st.textContent = '¡Publicado! Todos los canales quedaron atados exclusivamente a los dominios declarados.';
+          alert('¡Publicado! K y los dominios declarados se cifraron en Secrets y GitHub Actions ya está generando los archivos .bin bloqueados a esos dominios.');
         } catch (e) {
           if (st) st.textContent = 'Error al publicar: ' + e.message;
           alert('Fallo al publicar: ' + e.message);
@@ -1798,11 +1904,7 @@ void main(){
         const auto = document.createElement('div');
         auto.textContent = 'Auto';
         auto.onclick = () => {
-          player.configure({
-            abr: {
-              enabled: true
-            }
-          });
+          player.configure({ abr: { enabled: true } });
           qmenu.style.display = 'none';
         };
         qmenu.appendChild(auto);
@@ -1817,11 +1919,7 @@ void main(){
             const d = document.createElement('div');
             d.textContent = t.height + 'p';
             d.onclick = () => {
-              player.configure({
-                abr: {
-                  enabled: false
-                }
-              });
+              player.configure({ abr: { enabled: false } });
               player.selectVariantTrack(t, true);
               qmenu.style.display = 'none';
             };
@@ -1846,7 +1944,7 @@ void main(){
           if (isEmbedMode) {
             const e = await loadEmbedConfig(new URLSearchParams(location.search).get('embed_ch'));
             if (e.error) return false;
-            const next = { baseUrl: e.baseUrl, token: extractToken(e.token), canales: e.canales };
+            const next = { baseUrl: e.baseUrl, token: extractToken(e.token), embedOrigins: [], canales: e.canales };
             if (JSON.stringify(next) === JSON.stringify(appData)) return false;
             appData = next;
           } else {
@@ -2164,7 +2262,7 @@ void main(){
       box.addEventListener('click', showUI);
 
       /* ========================================================
-         GALERÍA Y GENERADOR DE EMBEDS CON HMAC + SHA-256 + XOR
+         GALERÍA Y GENERADOR DE EMBEDS
       ======================================================== */
       async function renderEmbedsGallery() {
         const seq = ++gallerySeq;
@@ -2195,12 +2293,16 @@ void main(){
 
         const base = getPublicBase();
         const slugs = embedSlugs(canales);
+        let globalOrigins = [];
+        try { globalOrigins = getActiveEmbedOrigins(); } catch (_) {}
         const cards = [];
 
         for (const c of filtered) {
           const id = slugs[canales.indexOf(c)];
           const src = `${base}?embed_ch=${encodeURIComponent(id)}`;
           const code = `<div style="position:relative;width:100%;aspect-ratio:16/9;background:#000;"><iframe src="${src}" style="position:absolute;top:0;left:0;width:100%;height:100%;border:0;" allow="autoplay;encrypted-media;fullscreen;picture-in-picture;clipboard-write" allowfullscreen title="${escapeHTML(c.name)}"></iframe></div>`;
+          const chOrigs = (Array.isArray(c.origins) && c.origins.length) ? c.origins : globalOrigins;
+          const origLabel = chOrigs.length ? chOrigs.join(', ') : 'Sin dominios declarados';
 
           cards.push(`
             <div class="bg-gray-950 border border-gray-800 rounded-lg p-4 space-y-3 shadow-xl">
@@ -2210,12 +2312,14 @@ void main(){
                 </h3>
                 <span class="text-[10px] bg-gray-900 text-sky-400 px-2 py-0.5 rounded font-mono">${escapeHTML(id)}</span>
               </div>
+              <div class="text-[10px] text-emerald-400 font-mono truncate" title="${escapeHTML(origLabel)}">
+                <i class="fa-solid fa-shield-halved mr-1"></i> ${escapeHTML(origLabel)}
+              </div>
               <div class="flex gap-2">
                 <input type="text" readonly value="${escapeHTML(code)}" class="bg-gray-900 border border-gray-800 text-[10px] font-mono text-gray-400 px-2 py-1 rounded flex-1 min-w-0 select-all">
                 <button type="button" data-copy-embed class="px-3 py-1 bg-sky-600 hover:bg-sky-500 text-white text-xs rounded transition font-medium cursor-pointer">
                   <i class="fa-solid fa-copy"></i> Copiar
                 </button>
-                <a href="${escapeHTML(src)}" target="_blank" rel="noopener" class="px-3 py-1 bg-gray-800 hover:bg-gray-700 text-sky-400 text-xs rounded border border-gray-700 font-medium">Probar</a>
               </div>
             </div>
           `);
