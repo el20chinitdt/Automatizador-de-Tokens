@@ -25,8 +25,8 @@ jobs:
       - name: Descifrar, rotar y generar embeds/*.bin ligados a origen + WebGL
         env:
           EVENT_NAME: ${{ github.event_name }}
-          REPO_OWNER: ${{ github.repository_owner }}
           EMBED_KEYS_ENC: ${{ secrets.EMBED_KEYS }}
+          EMBED_ORIGINS_ENC: ${{ secrets.EMBED_ORIGINS }}
           VAULT_PASS: ${{ secrets.VAULT_PASS }}
         run: |
           node << 'EOF'
@@ -39,16 +39,6 @@ jobs:
             console.error('Falta el secret VAULT_PASS.');
             process.exit(1);
           }
-
-          const ownerHost = (process.env.REPO_OWNER || 'el20chinitdt').toLowerCase();
-          const DEFAULT_ORIGINS = Array.from(new Set([
-            'https://' + ownerHost + '.github.io',
-            'https://el20chinitdt.github.io',
-            'https://encrypthtmlaes256.edgeone.app',
-            'https://isdntek.com',
-            'https://lucasalderete.blogspot.com',
-            'https://canalesenvivodeargentina.blogspot.com'
-          ]));
 
           const sha256Buf = (buf) => crypto.createHash('sha256').update(buf).digest();
           const sha256Hex = (buf) => sha256Buf(buf).toString('hex');
@@ -161,8 +151,15 @@ jobs:
           }
 
           function normalizeOrigin(u) {
-            try { return new URL(String(u)).origin.replace(/\/+$/, ''); }
-            catch (_) { return String(u || '').replace(/\/+$/, ''); }
+            const t = String(u || '').trim();
+            if (!t) return '';
+            try {
+              const parsed = new URL(t.includes('://') ? t : 'https://' + t);
+              if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '';
+              return parsed.origin.replace(/\/+$/, '');
+            } catch (_) {
+              return '';
+            }
           }
 
           const tokenPath = path.join(process.cwd(), 'token.json');
@@ -177,6 +174,17 @@ jobs:
           const canales = Array.isArray(vaultData.canales) ? vaultData.canales : [];
           const slugs = embedSlugs(canales);
 
+          let secretOrigins = null;
+          if ((process.env.EMBED_ORIGINS_ENC || '').trim()) {
+            try { secretOrigins = decryptVault(process.env.EMBED_ORIGINS_ENC.trim()); } catch (_) {}
+          }
+
+          const globalOrigins = Array.from(new Set((
+            Array.isArray(vaultData.embedOrigins) && vaultData.embedOrigins.length
+              ? vaultData.embedOrigins
+              : (secretOrigins && Array.isArray(secretOrigins.default) ? secretOrigins.default : [])
+          ).map(normalizeOrigin).filter(Boolean)));
+
           let embedKeys = {};
           let embedsMap = tokenObj.embeds || {};
 
@@ -186,6 +194,7 @@ jobs:
             const encryptedConfig = encryptVault({
               baseUrl: vaultData.baseUrl || '',
               token: vaultData.token || '',
+              embedOrigins: globalOrigins,
               canales
             });
             const masterSalt = crypto.randomBytes(16);
@@ -194,11 +203,25 @@ jobs:
 
             for (let i = 0; i < canales.length; i++) {
               const c = canales[i];
+              const sid = slugs[i];
+              const perSecret = secretOrigins && secretOrigins.perChannel && Array.isArray(secretOrigins.perChannel[sid])
+                ? secretOrigins.perChannel[sid].map(normalizeOrigin).filter(Boolean)
+                : [];
+              const chOrigins = Array.from(new Set(
+                Array.isArray(c.origins) && c.origins.length
+                  ? c.origins.map(normalizeOrigin).filter(Boolean)
+                  : (perSecret.length ? perSecret : globalOrigins)
+              ));
+              if (!chOrigins.length) {
+                throw new Error('Sin dominios declarados para rotar el canal: ' + sid);
+              }
+
               const canal = {
                 ...c,
                 name: String(c.name ?? c.nombre ?? c.title ?? 'Sin nombre'),
                 path: String(c.path ?? c.url ?? c.ruta ?? ''),
-                clearkey: c.clearkey ?? c.clearKey ?? ''
+                clearkey: c.clearkey ?? c.clearKey ?? '',
+                origins: chOrigins
               };
               const embedSalt = crypto.randomBytes(16);
               const saltB64 = embedSalt.toString('base64');
@@ -212,8 +235,8 @@ jobs:
                 canal
               }, k);
 
-              embedKeys[slugs[i]] = k;
-              embedsMap[slugs[i]] = { ...blob, salt: saltB64, hash };
+              embedKeys[sid] = k;
+              embedsMap[sid] = { ...blob, salt: saltB64, hash };
             }
 
             fs.writeFileSync(tokenPath, JSON.stringify({ ...encryptedConfig, version: 6, embeds: embedsMap }));
@@ -231,10 +254,17 @@ jobs:
             const blob = embedsMap[sid];
             if (!kHex || !blob || !blob.salt) continue;
 
-            const cOrigs = Array.isArray(canales[i]?.origins) && canales[i].origins.length
-              ? canales[i].origins.map(normalizeOrigin).filter(Boolean)
-              : DEFAULT_ORIGINS;
-            const origins = Array.from(new Set([...cOrigs, ...DEFAULT_ORIGINS]));
+            const perSecret = secretOrigins && secretOrigins.perChannel && Array.isArray(secretOrigins.perChannel[sid])
+              ? secretOrigins.perChannel[sid].map(normalizeOrigin).filter(Boolean)
+              : [];
+            const origins = Array.from(new Set(
+              Array.isArray(canales[i]?.origins) && canales[i].origins.length
+                ? canales[i].origins.map(normalizeOrigin).filter(Boolean)
+                : (perSecret.length ? perSecret : globalOrigins)
+            ));
+            if (!origins.length) {
+              throw new Error('Sin dominios declarados para generar .bin de: ' + sid);
+            }
 
             const kBytes = Buffer.from(kHex, 'hex');
             const scrambled32 = Buffer.concat([
@@ -259,13 +289,13 @@ jobs:
             fs.writeFileSync(path.join(outDir, binName), Buffer.concat(slots));
             count++;
           }
-          console.log('Generados', count, 'binarios protegidos por origen + WebGL en embeds/.');
+          console.log('Generados', count, 'binarios bloqueados exclusivamente a los dominios declarados.');
           EOF
 
       - name: Publicar token.json rotado y embeds/*.bin
         run: |
           git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add token.json embeds
           if git diff --cached --quiet; then
             echo "Sin cambios que publicar"
