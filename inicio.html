@@ -98,7 +98,7 @@
       will-change: scroll-position;
     }
 
-    /* CONTENEDOR PRINCIPAL DEL REPRODUCTOR */
+    /* CONTENEDOR PRINCIPAL ACELERADO POR HARDWARE */
     #flow-player {
       max-width: 1000px;
       max-height: 100%;
@@ -129,6 +129,7 @@
       height: 100%;
     }
 
+    /* ELEMENTO DE VIDEO CON SOPORTE DIRECTCOMPOSITION */
     #flow-player video {
       position: absolute;
       inset: 0;
@@ -323,6 +324,21 @@
       to { transform: rotate(360deg); }
     }
 
+    /* Botón pantalla completa flotante (si #fp_fs está directo en #flow-player) */
+    #flow-player > #fp_fs {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      z-index: 15;
+      width: 34px;
+      height: 34px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: opacity .25s;
+      transform: translateZ(0);
+    }
+
     /* Controles */
     #flow-player .controls {
       position: absolute;
@@ -335,6 +351,28 @@
       z-index: 10;
       transform: translateZ(0);
       will-change: opacity, transform;
+    }
+
+    #flow-player .controls:not(:has(.row)) {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 14px;
+    }
+
+    #flow-player .controls:not(:has(.row)) > button {
+      width: 34px;
+      height: 34px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex: none;
+    }
+
+    #flow-player .controls:not(:has(.row)) #fp_bar {
+      flex: 1;
+      width: auto;
+      margin: 0 4px;
     }
 
     #flow-player .row {
@@ -438,12 +476,12 @@
       border: 0;
     }
 
-    #flow-player #fp_fs {
+    #flow-player .row #fp_fs {
       width: 52px;
       height: 52px;
     }
 
-    #flow-player #fp_fs svg {
+    #flow-player .row #fp_fs svg {
       width: 30px;
       height: 30px;
       fill: none;
@@ -527,7 +565,7 @@
     }
 
     /* Calidad */
-    #flow-player #fp_gear {
+    #flow-player .row #fp_gear {
       width: auto;
       padding: 0 12px 0 9px;
       border-radius: 23px;
@@ -536,7 +574,7 @@
       font-weight: 600;
     }
 
-    #flow-player #fp_gear svg {
+    #flow-player .row #fp_gear svg {
       width: 25px;
       height: 25px;
     }
@@ -559,7 +597,8 @@
       display: block;
     }
 
-    #flow-player #fp_qmenu button {
+    #flow-player #fp_qmenu button,
+    #flow-player #fp_qmenu div {
       display: flex;
       width: 100%;
       align-items: center;
@@ -568,9 +607,11 @@
       padding: 10px 14px;
       border-radius: 9px;
       text-align: left;
+      cursor: pointer;
     }
 
-    #flow-player #fp_qmenu button:hover {
+    #flow-player #fp_qmenu button:hover,
+    #flow-player #fp_qmenu div:hover {
       background: rgba(255, 255, 255, .1);
     }
 
@@ -612,7 +653,8 @@
       border-radius: 0;
     }
 
-    #flow-player.hide-ui .controls {
+    #flow-player.hide-ui .controls,
+    #flow-player.hide-ui > #fp_fs {
       opacity: 0;
       pointer-events: none;
     }
@@ -624,13 +666,13 @@
     @media (max-width: 520px) {
       #flow-player .ib { width: 40px; height: 40px; }
       #flow-player .ib svg,
-      #flow-player #fp_gear svg { width: 22px; height: 22px; }
+      #flow-player .row #fp_gear svg { width: 22px; height: 22px; }
       #flow-player #fp_live { height: 30px; padding: 0 11px; font-size: 13px; }
-      #flow-player #fp_gear { font-size: 13px; }
+      #flow-player .row #fp_gear { font-size: 13px; }
       #flow-player #fp_big { width: 68px; height: 68px; margin: -34px 0 0 -34px; }
       #flow-player #fp_qmenu { bottom: 70px; }
-      #flow-player #fp_fs { width: 46px; height: 46px; }
-      #flow-player #fp_fs svg { width: 26px; height: 26px; }
+      #flow-player .row #fp_fs { width: 46px; height: 46px; }
+      #flow-player .row #fp_fs svg { width: 26px; height: 26px; }
     }
 
     @media (prefers-reduced-motion: reduce) {
